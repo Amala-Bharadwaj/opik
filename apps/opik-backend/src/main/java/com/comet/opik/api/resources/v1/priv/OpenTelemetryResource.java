@@ -4,13 +4,14 @@ import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.ratelimit.RateLimitEnforcer;
+import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -42,24 +43,25 @@ public class OpenTelemetryResource {
     public static final String TRACES_PATH = "/traces";
 
     private final @NonNull OpenTelemetryService openTelemetryService;
-    private final @NonNull RateLimitEnforcer rateLimitEnforcer;
     private final @NonNull Provider<RequestContext> requestContext;
 
     @Path(TRACES_PATH)
     @POST
     @Consumes("application/x-protobuf")
+    @RateLimited
     @UsageLimited
     public Response receiveProtobufTraces(
-            @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
+            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
     @Path(TRACES_PATH)
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
+    @RateLimited
     @UsageLimited
     public Response receiveJsonTraces(
-            @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
+            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
@@ -75,8 +77,6 @@ public class OpenTelemetryResource {
         var workspaceId = requestContext.get().getWorkspaceId();
 
         log.info("Received spans batch via OpenTelemetry in workspaceId '{}'", workspaceId);
-
-        rateLimitEnforcer.enforce(OpenTelemetryService.countSpans(traceRequest));
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName)
