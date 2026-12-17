@@ -251,10 +251,6 @@ class OpenTelemetrySpansMapper {
                 .toList();
     }
 
-    /**
-     * The trace takes the root span's fields. Its metadata keeps the OTel trace id but not the root span's OTel span
-     * id, which identifies that span and not the trace.
-     */
     static Trace toTrace(com.comet.opik.api.Span rootSpan) {
         var traceBuilder = Trace.builder()
                 .id(rootSpan.traceId())
@@ -280,6 +276,7 @@ class OpenTelemetrySpansMapper {
         return traceBuilder.build();
     }
 
+    /** The root span's OTel span id identifies that span, not the trace. */
     private static JsonNode traceMetadata(JsonNode rootSpanMetadata) {
         if (rootSpanMetadata == null || !rootSpanMetadata.has(OpenTelemetryMapper.OTEL_SPAN_ID_METADATA_KEY)) {
             return rootSpanMetadata;
