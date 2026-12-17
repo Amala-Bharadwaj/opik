@@ -26,17 +26,24 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 
-@Path("/v1/private/otel/v1")
+@Path(OpenTelemetryResource.RESOURCE_PATH)
 @Timed
 @Slf4j
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 @Tag(name = "OpenTelemetry Ingestion", description = "Resource to ingest Traces and Spans via OpenTelemetry")
 public class OpenTelemetryResource {
 
+    /**
+     * The paths of the trace endpoint, which the OTLP gRPC entry point authorizes its calls for, so both transports
+     * apply the same permission and public-endpoint rules.
+     */
+    public static final String RESOURCE_PATH = "/v1/private/otel/v1";
+    public static final String TRACES_PATH = "/traces";
+
     private final @NonNull OpenTelemetryService openTelemetryService;
     private final @NonNull Provider<RequestContext> requestContext;
 
-    @Path("/traces")
+    @Path(TRACES_PATH)
     @POST
     @Consumes("application/x-protobuf")
     @UsageLimited
@@ -45,7 +52,7 @@ public class OpenTelemetryResource {
         return handleOtelTraceRequest(request);
     }
 
-    @Path("/traces")
+    @Path(TRACES_PATH)
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
     @UsageLimited
