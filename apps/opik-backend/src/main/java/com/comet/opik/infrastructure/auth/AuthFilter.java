@@ -1,9 +1,5 @@
 package com.comet.opik.infrastructure.auth;
 
-import com.comet.opik.domain.mcpoauth.McpOAuthService;
-import com.comet.opik.domain.mcpoauth.McpOAuthTokenUtils;
-import com.comet.opik.domain.mcpoauth.ValidatedToken;
-import com.comet.opik.infrastructure.OpikConfiguration;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -33,9 +29,7 @@ public class AuthFilter implements ContainerRequestFilter {
     private static final Pattern SESSION_PATH_PATTERN = Pattern.compile("/v1/session/.*");
 
     private final AuthService authService;
-    private final McpOAuthService mcpOAuthService;
-    private final CipxTokenValidationService cipxTokenValidationService;
-    private final OpikConfiguration opikConfig;
+    private final RequestAuthenticator requestAuthenticator;
     private final Provider<RequestContext> requestContext;
 
     @Override
@@ -57,17 +51,7 @@ public class AuthFilter implements ContainerRequestFilter {
                     .method(context.getMethod())
                     .requiredPermissions(getRequiredPermissions(context))
                     .build();
-            String authHeader = context.getHeaderString(HttpHeaders.AUTHORIZATION);
-            if (opikConfig.getMcpOAuth().isEnabled() && McpOAuthTokenUtils.isMcpOAuthToken(authHeader)) {
-                String token = McpOAuthTokenUtils.extractBearerToken(authHeader);
-                ValidatedToken validatedToken = mcpOAuthService.validateAccessTokenForWorkspace(
-                        token, context.getHeaderString(RequestContext.WORKSPACE_HEADER));
-                authService.authorizeOAuth(validatedToken, contextInfo);
-            } else if (opikConfig.getCipxTokenValidation().isEnabled() && CipxTokenUtils.isCipxToken(authHeader)) {
-                cipxTokenValidationService.authenticate(authHeader, contextInfo);
-            } else {
-                authService.authenticate(headers, sessionToken, contextInfo);
-            }
+            requestAuthenticator.authenticate(headers, contextInfo);
         } else if (templatePath.filter(path -> SESSION_PATH_PATTERN.matcher(path).matches()).isPresent()) {
             authService.authenticateSession(sessionToken);
         }
