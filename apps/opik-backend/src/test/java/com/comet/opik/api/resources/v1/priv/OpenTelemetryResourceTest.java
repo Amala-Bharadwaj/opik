@@ -89,6 +89,7 @@ import java.net.URI;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -99,6 +100,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -834,7 +836,7 @@ class OpenTelemetryResourceTest {
                     .toBuilder()
                     .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                             "total_tokens", inputTokens + outputTokens))
-                    .metadata(JsonUtils.getMapper().valueToTree(expectedMetadata))
+                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(expectedMetadata), otelSpan))
                     .environment("")
                     .build();
 
@@ -924,7 +926,8 @@ class OpenTelemetryResourceTest {
                     .model(model)
                     .provider(expectedProvider)
                     .usage(expectedUsage)
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)),
+                            otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -1071,7 +1074,8 @@ class OpenTelemetryResourceTest {
                     .model(model)
                     .provider(expectedProvider)
                     .usage(expectedUsage)
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)),
+                            otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -1202,7 +1206,7 @@ class OpenTelemetryResourceTest {
                     .endTime(endTime)
                     .input(input)
                     .output(output)
-                    .metadata(metadata)
+                    .metadata(withOtelIds(metadata, root))
                     .environment("")
                     .build();
             assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey)
@@ -1218,7 +1222,7 @@ class OpenTelemetryResourceTest {
                     .endTime(endTime)
                     .input(input)
                     .output(output)
-                    .metadata(metadata)
+                    .metadata(withOtelTraceId(metadata, root))
                     .threadId(threadId)
                     .source(Source.SDK)
                     .environment("")
@@ -2554,7 +2558,7 @@ class OpenTelemetryResourceTest {
                     .model(attributes.get("gen_ai.request.model"))
                     .type(SpanType.llm)
                     .input(input)
-                    .metadata(metadata)
+                    .metadata(withOtelIds(metadata, otelSpan))
                     .build();
             assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey)
                     .content())
@@ -2694,7 +2698,7 @@ class OpenTelemetryResourceTest {
                     .type(SpanType.llm)
                     .input(expectedMessages("user", question))
                     .output(expectedMessages("assistant", answer))
-                    .metadata(expectedMetadata)
+                    .metadata(withOtelIds(expectedMetadata, rootSpan))
                     .environment("")
                     .createdAt(beforeExport)
                     .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedRootSpan.startTime(),
@@ -2869,7 +2873,7 @@ class OpenTelemetryResourceTest {
                         var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
                                 OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), opikTraceId, null);
                         return mappedSpan.toBuilder()
-                                .metadata(otelSpan == root ? expectedRootMetadata : null)
+                                .metadata(withOtelIds(otelSpan == root ? expectedRootMetadata : null, otelSpan))
                                 .environment("")
                                 .build();
                     })
@@ -2888,7 +2892,7 @@ class OpenTelemetryResourceTest {
                     .name(expectedRoot.name())
                     .startTime(expectedRoot.startTime())
                     .endTime(expectedRoot.endTime())
-                    .metadata(expectedRootMetadata)
+                    .metadata(withOtelTraceId(expectedRootMetadata, root))
                     .source(Source.SDK)
                     .environment("")
                     .visibilityMode(VisibilityMode.DEFAULT)
@@ -2898,6 +2902,200 @@ class OpenTelemetryResourceTest {
                     .usingRecursiveComparison()
                     .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
                     .isEqualTo(expectedTrace);
+        }
+
+        @Test
+        @DisplayName("the OTel trace and span ids are stored as hex in the span metadata, the trace id in the trace metadata, and a trace search by the OTel trace id finds the trace")
+        void otelIdsAreStoredInMetadataAndTraceSearchFindsTheTrace() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var otelTraceId = RandomUtils.secure().randomBytes(16);
+            var rootSpanId = RandomUtils.secure().randomBytes(8);
+            var childSpanId = RandomUtils.secure().randomBytes(8);
+            var rootStart = Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MILLIS);
+            var childStart = rootStart.plusMillis(RandomUtils.secure().randomInt(1, 500));
+            var end = rootStart.plusSeconds(1);
+
+            var root = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10), otelTraceId, rootSpanId, null,
+                    rootStart, end);
+            var child = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10), otelTraceId, childSpanId,
+                    rootSpanId, childStart, end);
+            // Another trace in the same project, which the search must leave out
+            var otherRoot = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10),
+                    RandomUtils.secure().randomBytes(16), RandomUtils.secure().randomBytes(8), null, rootStart, end);
+
+            sendBatch(Entity.entity(exportRequest(List.of(root, child, otherRoot)).toByteArray(),
+                    "application/x-protobuf"), "application/x-protobuf", projectName, workspaceName, okApikey,
+                    HttpStatus.SC_OK, null);
+
+            var otelTraceIdHex = HexFormat.of().formatHex(otelTraceId);
+            var opikTraceId = opikTraceIdOf(root);
+            var opikRootSpanId = OpenTelemetryMapper.convertOtelIdToUUIDv7(rootSpanId, rootStart.toEpochMilli());
+            var expectedSpans = List.of(
+                    com.comet.opik.api.Span.builder()
+                            .id(opikRootSpanId)
+                            .traceId(opikTraceId)
+                            .name(root.getName())
+                            .type(SpanType.general)
+                            .startTime(rootStart)
+                            .endTime(end)
+                            .metadata(JsonUtils.createObjectNode()
+                                    .put("otel.trace_id", otelTraceIdHex)
+                                    .put("otel.span_id", HexFormat.of().formatHex(rootSpanId)))
+                            .source(Source.SDK)
+                            .environment("")
+                            .build(),
+                    com.comet.opik.api.Span.builder()
+                            .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(childSpanId, rootStart.toEpochMilli()))
+                            .traceId(opikTraceId)
+                            .parentSpanId(opikRootSpanId)
+                            .name(child.getName())
+                            .type(SpanType.general)
+                            .startTime(childStart)
+                            .endTime(end)
+                            .metadata(JsonUtils.createObjectNode()
+                                    .put("otel.trace_id", otelTraceIdHex)
+                                    .put("otel.span_id", HexFormat.of().formatHex(childSpanId)))
+                            .source(Source.SDK)
+                            .environment("")
+                            .build());
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(expectedSpans);
+
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(root.getName())
+                    .startTime(rootStart)
+                    .endTime(end)
+                    .metadata(JsonUtils.createObjectNode().put("otel.trace_id", otelTraceIdHex))
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            var actualTrace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertThat(actualTrace)
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
+
+            var actualPage = traceResourceClient.getTraces(projectName, null, okApikey, workspaceName, List.of(),
+                    List.of(), 10, Map.of("search", otelTraceIdHex));
+            assertThat(actualPage.content())
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .containsExactly(expectedTrace);
+        }
+
+        @Test
+        @DisplayName("an otel.trace_id or otel.span_id the span sets in its metadata wins over the stored OTel id; the resource can't set them")
+        void otelIdsSetInSpanMetadataAreKept() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var otelTraceId = RandomUtils.secure().randomBytes(16);
+            var rootSpanId = RandomUtils.secure().randomBytes(8);
+            var childSpanId = RandomUtils.secure().randomBytes(8);
+            var rootStart = Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MILLIS);
+            var childStart = rootStart.plusMillis(RandomUtils.secure().randomInt(1, 500));
+            var end = rootStart.plusSeconds(1);
+            var rootTraceIdValue = RandomStringUtils.secure().nextAlphanumeric(16);
+            var childSpanIdValue = RandomStringUtils.secure().nextAlphanumeric(16);
+
+            var root = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10), otelTraceId, rootSpanId, null,
+                    rootStart, end).toBuilder()
+                    .addAttributes(attribute("opik.metadata.otel.trace_id", rootTraceIdValue))
+                    .build();
+            var child = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10), otelTraceId, childSpanId,
+                    rootSpanId, childStart, end).toBuilder()
+                    .addAttributes(attribute("opik.metadata.otel.span_id", childSpanIdValue))
+                    .build();
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("otel.trace_id",
+                                            RandomStringUtils.secure().nextAlphanumeric(16)))
+                                    .addAttributes(attribute("otel.span_id",
+                                            RandomStringUtils.secure().nextAlphanumeric(16))))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(List.of(root, child))))
+                    .build();
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var opikRootSpanId = OpenTelemetryMapper.convertOtelIdToUUIDv7(rootSpanId, rootStart.toEpochMilli());
+            var expectedSpans = List.of(
+                    com.comet.opik.api.Span.builder()
+                            .id(opikRootSpanId)
+                            .traceId(opikTraceId)
+                            .name(root.getName())
+                            .type(SpanType.general)
+                            .startTime(rootStart)
+                            .endTime(end)
+                            .metadata(JsonUtils.createObjectNode()
+                                    .put("otel.trace_id", rootTraceIdValue)
+                                    .put("otel.span_id", HexFormat.of().formatHex(rootSpanId)))
+                            .source(Source.SDK)
+                            .environment("")
+                            .build(),
+                    com.comet.opik.api.Span.builder()
+                            .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(childSpanId, rootStart.toEpochMilli()))
+                            .traceId(opikTraceId)
+                            .parentSpanId(opikRootSpanId)
+                            .name(child.getName())
+                            .type(SpanType.general)
+                            .startTime(childStart)
+                            .endTime(end)
+                            .metadata(JsonUtils.createObjectNode()
+                                    .put("otel.trace_id", HexFormat.of().formatHex(otelTraceId))
+                                    .put("otel.span_id", childSpanIdValue))
+                            .source(Source.SDK)
+                            .environment("")
+                            .build());
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(expectedSpans);
+
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(root.getName())
+                    .startTime(rootStart)
+                    .endTime(end)
+                    .metadata(JsonUtils.createObjectNode().put("otel.trace_id", rootTraceIdValue))
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            var actualTrace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertThat(actualTrace)
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
+        }
+
+        private Span otelSpan(String name, byte[] traceId, byte[] spanId, byte[] parentSpanId, Instant start,
+                Instant end) {
+            var builder = Span.newBuilder()
+                    .setName(name)
+                    .setTraceId(ByteString.copyFrom(traceId))
+                    .setSpanId(ByteString.copyFrom(spanId))
+                    .setStartTimeUnixNano(TimeUnit.MILLISECONDS.toNanos(start.toEpochMilli()))
+                    .setEndTimeUnixNano(TimeUnit.MILLISECONDS.toNanos(end.toEpochMilli()));
+            if (parentSpanId != null) {
+                builder.setParentSpanId(ByteString.copyFrom(parentSpanId));
+            }
+            return builder.build();
         }
 
         @Test
@@ -3020,7 +3218,7 @@ class OpenTelemetryResourceTest {
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
                     .type(expectedType)
                     .model(expectedModel)
-                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(metadata), otelSpan))
                     .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
                     .build();
 
@@ -3195,7 +3393,7 @@ class OpenTelemetryResourceTest {
             var expectedSpan = switch (field) {
                 case INPUT -> expectedSpanBuilder.input(expectedNode).build();
                 case OUTPUT -> expectedSpanBuilder.output(expectedNode).build();
-                case METADATA -> expectedSpanBuilder.metadata(expectedNode).build();
+                case METADATA -> expectedSpanBuilder.metadata(withOtelIds(expectedNode, otelSpan)).build();
             };
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3266,11 +3464,11 @@ class OpenTelemetryResourceTest {
             var expectedTags = Set.of("[1]", "checkout", "[2]");
             var opikTraceId = opikTraceIdOf(otelSpan);
             var trace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
-            assertThat(trace.metadata()).isEqualTo(expectedMetadata);
+            assertThat(trace.metadata()).isEqualTo(withOtelTraceId(expectedMetadata, otelSpan));
             assertThat(trace.tags()).isEqualTo(expectedTags);
 
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
-                    .metadata(expectedMetadata)
+                    .metadata(withOtelIds(expectedMetadata, otelSpan))
                     .tags(expectedTags)
                     .build();
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3298,6 +3496,7 @@ class OpenTelemetryResourceTest {
                     .source(Source.SDK)
                     .startTime(startTime)
                     .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
+                    .metadata(withOtelIds(null, otelSpan))
                     .environment("")
                     .build();
         }
@@ -3372,7 +3571,7 @@ class OpenTelemetryResourceTest {
             var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
                     OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), opikTraceIdOf(otelSpan), null);
             return mappedSpan.toBuilder()
-                    .metadata(metadata)
+                    .metadata(withOtelIds(metadata, otelSpan))
                     .environment("")
                     .createdAt(beforeExport)
                     .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
@@ -3483,6 +3682,25 @@ class OpenTelemetryResourceTest {
             return span.toBuilder().metadata(metadata).build();
         }
 
+        /** The metadata the span is stored with: the given keys, then its OTel trace and span ids as lowercase hex. */
+        private ObjectNode withOtelIds(JsonNode metadata, Span otelSpan) {
+            return withOtelTraceId(metadata, otelSpan)
+                    .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()));
+        }
+
+        /** The metadata the trace of a root span is stored with: the given keys, then the OTel trace id as hex. */
+        private ObjectNode withOtelTraceId(JsonNode metadata, Span otelSpan) {
+            var expected = metadata == null ? JsonUtils.createObjectNode() : ((ObjectNode) metadata).deepCopy();
+            return expected.put("otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()));
+        }
+
+        /** A trace keeps its root span's metadata but the OTel span id. */
+        private JsonNode withoutOtelSpanId(JsonNode rootSpanMetadata) {
+            var expected = ((ObjectNode) rootSpanMetadata).deepCopy();
+            expected.remove("otel.span_id");
+            return expected;
+        }
+
         private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName) {
             assertTraceStoredInProject(otelSpans, projectName, workspaceName, "");
         }
@@ -3509,7 +3727,7 @@ class OpenTelemetryResourceTest {
                     .endTime(expectedRoot.endTime())
                     .input(expectedRoot.input())
                     .output(expectedRoot.output())
-                    .metadata(expectedRoot.metadata())
+                    .metadata(withoutOtelSpanId(expectedRoot.metadata()))
                     .tags(expectedRoot.tags())
                     .errorInfo(expectedRoot.errorInfo())
                     .source(Source.SDK)
