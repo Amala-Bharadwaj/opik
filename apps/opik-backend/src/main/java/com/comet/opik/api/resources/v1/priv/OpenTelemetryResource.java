@@ -4,6 +4,7 @@ import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.ratelimit.RateLimitEnforcer;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
@@ -41,6 +42,7 @@ public class OpenTelemetryResource {
     public static final String TRACES_PATH = "/traces";
 
     private final @NonNull OpenTelemetryService openTelemetryService;
+    private final @NonNull RateLimitEnforcer rateLimitEnforcer;
     private final @NonNull Provider<RequestContext> requestContext;
 
     @Path(TRACES_PATH)
@@ -73,6 +75,8 @@ public class OpenTelemetryResource {
         var workspaceId = requestContext.get().getWorkspaceId();
 
         log.info("Received spans batch via OpenTelemetry in workspaceId '{}'", workspaceId);
+
+        rateLimitEnforcer.enforce(OpenTelemetryService.countSpans(traceRequest));
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName)

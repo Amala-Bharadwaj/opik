@@ -57,6 +57,16 @@ public interface OpenTelemetryService {
 
     Mono<Long> parseAndStoreSpans(@NonNull ExportTraceServiceRequest traceRequest,
             @NonNull String fallbackProjectName);
+
+    /**
+     * The spans of the request: the events it charges to the rate limit, as the spans of a batch do.
+     */
+    static long countSpans(@NonNull ExportTraceServiceRequest traceRequest) {
+        return traceRequest.getResourceSpansList().stream()
+                .flatMap(resourceSpans -> resourceSpans.getScopeSpansList().stream())
+                .mapToLong(scopeSpans -> scopeSpans.getSpansCount())
+                .sum();
+    }
 }
 
 @Singleton
