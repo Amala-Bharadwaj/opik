@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.validation.MaxSpans;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -51,7 +52,7 @@ public class OpenTelemetryResource {
     @RateLimited
     @UsageLimited
     public Response receiveProtobufTraces(
-            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
+            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid @MaxSpans ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
@@ -61,7 +62,7 @@ public class OpenTelemetryResource {
     @RateLimited
     @UsageLimited
     public Response receiveJsonTraces(
-            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
+            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid @MaxSpans ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
