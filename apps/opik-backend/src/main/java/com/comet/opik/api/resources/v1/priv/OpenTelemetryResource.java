@@ -1,18 +1,15 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
-import com.comet.opik.api.validation.MaxSpans;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -49,20 +46,18 @@ public class OpenTelemetryResource {
     @Path(TRACES_PATH)
     @POST
     @Consumes("application/x-protobuf")
-    @RateLimited
     @UsageLimited
     public Response receiveProtobufTraces(
-            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid @MaxSpans ExportTraceServiceRequest request) {
+            @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
     @Path(TRACES_PATH)
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
-    @RateLimited
     @UsageLimited
     public Response receiveJsonTraces(
-            @RequestBody @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid @MaxSpans ExportTraceServiceRequest request) {
+            @Schema(implementation = JsonNode.class, ref = "JsonNode") @NotNull @Valid ExportTraceServiceRequest request) {
         return handleOtelTraceRequest(request);
     }
 
