@@ -579,8 +579,8 @@ Call opik api on http://localhost:5173/api
 | otlpGrpc.ingress.tls.hosts | list | `[]` | TLS hosts; defaults to hosts. |
 | otlpGrpc.ingress.tls.secretName | string | `""` | Secret holding the TLS certificate for the hosts. |
 | otlpGrpc.port | int | `4317` | The gRPC port on the backend and on the frontend nginx, and of both Services. |
-| otlpGrpc.readTimeout | string | `"300s"` | nginx grpc_read_timeout: how long the frontend waits between two reads from the backend. |
-| otlpGrpc.sendTimeout | string | `"300s"` | nginx grpc_send_timeout: how long the frontend waits between two writes to the backend. |
+| otlpGrpc.readTimeout | string | `"300s"` | nginx grpc_read_timeout: how long the frontend waits between two reads from the backend. 1s to 1h. |
+| otlpGrpc.sendTimeout | string | `"300s"` | nginx grpc_send_timeout: how long the frontend waits between two writes to the backend. 1s to 1h. |
 | partitionMetrics.enabled | bool | `false` |  |
 | partitionMetrics.interval | string | `"5m"` |  |
 | partitionMetrics.lwdTables | string | `"traces,spans"` |  |
